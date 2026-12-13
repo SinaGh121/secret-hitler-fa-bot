@@ -127,3 +127,8 @@ Consequences: `/version` now reflects the deployed commit when SHA is injected a
 Context: The user wants Fly deployments to inject git SHA automatically.
 Decision: Add a GitHub Actions workflow that runs `flyctl deploy` with the `GIT_SHA` build arg.
 Consequences: Deploys from GitHub now include the commit SHA; requires `FLY_API_TOKEN` secret.
+
+## 2026-12-13 - Reliable turns and Persian game messages
+Context: Old buttons, interrupted Telegram delivery and blocking delays could disrupt games.
+Decision: Bind one-use choices to recipients, persist games and pending messages as JSON beside stats, and schedule turn steps on the dispatcher. Use a single Fly volume. Apply official rules for deck maintenance and immediate wins. Preserve bidi controls while updating Persian messages and tests.
+Consequences: Use one polling instance. Protect the volume and migrate existing stats before deployment. Old unversioned keyboards expire. A crash during delivery can repeat a message.

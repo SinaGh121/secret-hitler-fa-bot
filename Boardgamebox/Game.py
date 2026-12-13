@@ -1,5 +1,6 @@
 from random import shuffle
 
+from Boardgamebox.Player import format_name
 from Constants.Cards import ROLE_FASCIST, ROLE_HITLER
 
 
@@ -11,8 +12,18 @@ class Game(object):
         self.board = None
         self.initiator = initiator
         self.dateinitvote = None
+        self.finished = False
+        self.prompts = {}
+        self.outbox = []
+        self.pending_step = None
 
     def add_player(self, uid, player):
+        names = {p.name.casefold() for p in self.playerlist.values()}
+        base = player.name
+        suffix = 2
+        while player.name.casefold() in names:
+            player.name = f"{base} ({suffix})"
+            suffix += 1
         self.playerlist[uid] = player
 
     def get_blue(self):
@@ -42,10 +53,10 @@ class Game(object):
             return rtext
         else:
             for p in self.playerlist:
-                line = '\u200F' + self.playerlist[p].name + ' '
+                line = '\u200F' + format_name(self.playerlist[p].name) + ' '
                 if self.playerlist[p].is_dead:
-                    line += '(مرده) '
-                line += 'نقش مخفی‌اش ' + self.playerlist[p].role + '\n'
+                    line += '(حذف‌شده) '
+                line += '— ' + self.playerlist[p].role + '\n'
                 rtext += line
             return rtext
 

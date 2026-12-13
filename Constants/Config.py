@@ -33,11 +33,18 @@ def _new_stats():
         "groups": [],
     }
 
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
 def load_stats():
     path = Path(STATS)
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
-        path.write_text(json.dumps(_new_stats(), ensure_ascii=False), encoding="utf-8")
+        write_json(path, _new_stats())
     stats = json.loads(path.read_text(encoding="utf-8"))
     defaults = _new_stats()
     for key, value in defaults.items():
@@ -46,8 +53,6 @@ def load_stats():
     return stats
 
 def save_stats(stats):
-    path = Path(STATS)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
+    write_json(Path(STATS), stats)
 
 __all__ = ["TOKEN", "ADMIN", "STATS", "load_stats", "save_stats"]

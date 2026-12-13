@@ -8,3 +8,12 @@ app = "secrethitlerfabot"
 
 [processes]
   bot = "python MainController.py"
+
+[env]
+  STATS_PATH = "/data/stats.json"
+
+[mounts]
+  source = "bot_data"
+  destination = "/data"
+  processes = ["bot"]
+  initial_size = "1gb"

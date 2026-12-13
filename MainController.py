@@ -11,12 +11,12 @@ __maintainer__ = "Sina Ghaderi"
 
 import logging as log
 import random
-import re
 from random import randrange
-from time import sleep
+from time import time
+from GameMessages import GameMessages, flush
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import (Updater, CommandHandler, CallbackQueryHandler)
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, TelegramError
+from telegram.ext import (Updater, CommandHandler, CallbackQueryHandler, TypeHandler)
 
 import Commands
 from Constants.Cards import (
@@ -35,7 +35,7 @@ from Constants.Cards import (
 )
 from Constants.Config import TOKEN, load_stats, save_stats
 from Boardgamebox.Game import Game
-from Boardgamebox.Player import Player
+from Boardgamebox.Player import Player, format_name
 import GamesController
 
 import datetime
@@ -48,27 +48,12 @@ log.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
 
 logger = log.getLogger(__name__)
 
-POLICY_CALLBACK_PATTERN = "(-[0-9]*)_(%s|%s|veto)" % (POLICY_LIBERAL, POLICY_FASCIST)
-LRI = "\u2066"
-PDI = "\u2069"
-
 VOTE_LABELS = {
     "Ja": "\u0622\u0631\u06cc",
     "Nein": "\u0646\u0647",
 }
 
-VOTE_LINE_TEMPLATE = "\u200F%s \u0631\u0627\u06cc %s \u062f\u0627\u062f.\n"
-
-
-def _needs_ltr_isolate(text):
-    for ch in text:
-        if ("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in "._-":
-            return True
-    return False
-
-
-def _format_name(text):
-    return f"{LRI}{text}{PDI}" if _needs_ltr_isolate(text) else text
+VOTE_LINE_TEMPLATE = "\u200F%s رأی %s داد.\n"
 
 
 def _vote_label(answer):
@@ -76,7 +61,7 @@ def _vote_label(answer):
 
 
 def _format_vote_line(name, answer):
-    return VOTE_LINE_TEMPLATE % (_format_name(name), _vote_label(answer))
+    return VOTE_LINE_TEMPLATE % (format_name(name), "موافق" if answer == "Ja" else "مخالف")
 
 
 def initialize_testdata():
@@ -100,10 +85,10 @@ def start_round(bot, game):
     else:
         game.board.state.nominated_president = game.board.state.chosen_president
         game.board.state.chosen_president = None
-    pres_name = _format_name(game.board.state.nominated_president.name)
+    pres_name = format_name(game.board.state.nominated_president.name)
     bot.send_message(
     game.cid,
-    "\u200Fنامزد بعدی ریاست‌جمهوری %s است.\n%s، لطفاً در گفت‌وگوی خصوصی یک صدراعظم معرفی کن!" %
+    "\u200Fنامزد بعدی ریاست‌جمهوری %s است.\n%s، لطفاً در گفت‌وگوی خصوصی یک نامزد برای صدراعظمی معرفی کنید!" %
     (pres_name, pres_name)
 )
     choose_chancellor(bot, game)
@@ -141,45 +126,31 @@ def choose_chancellor(bot, game):
     bot.send_message(game.board.state.nominated_president.uid, game.board.print_board())
     bot.send_message(
     game.board.state.nominated_president.uid,
-    '\u200Fلطفاً صدراعظم خود را معرفی کن!',
+    '\u200Fلطفاً نامزد خود را برای صدراعظمی معرفی کنید!',
     reply_markup=chancellorMarkup
 )
 
 
 
-def nominate_chosen_chancellor(bot, update):
-    log.info('nominate_chosen_chancellor called')
-    log.info(GamesController.games.keys())
-    callback = update.callback_query
-    regex = re.search("(-[0-9]*)_chan_([0-9]*)", callback.data)
-    cid = int(regex.group(1))
-    chosen_uid = int(regex.group(2))
-    try:
-        game = GamesController.games.get(cid, None)
-        log.info(game)
-        log.info(game.board)
-        game.board.state.nominated_chancellor = game.playerlist[chosen_uid]
-        pres_name = _format_name(game.board.state.nominated_president.name)
-        chan_name = _format_name(game.board.state.nominated_chancellor.name)
-        log.info("President %s (%d) nominated %s (%d)" % (
-            game.board.state.nominated_president.name, game.board.state.nominated_president.uid,
-            game.board.state.nominated_chancellor.name, game.board.state.nominated_chancellor.uid))
-        bot.edit_message_text(
-            '\u200Fشما %s را به‌عنوان صدراعظم نامزد کردید!' %
-            chan_name,
-            callback.from_user.id,
-            callback.message.message_id
-        )
-        bot.send_message(
-            game.cid,
-            '\u200Fرئیس‌جمهور %s، %s را به‌عنوان صدراعظم نامزد کرد. لطفاً اکنون رأی دهید!' %
-            (pres_name, chan_name)
-        )
-        vote(bot, game)
-    except AttributeError as e:
-        log.error("nominate_chosen_chancellor: Game or board should not be None! Error: " + str(e))
-    except Exception as e:
-        log.error("Unknown error: " + str(e))
+def nominate_chosen_chancellor(bot, game, callback, answer):
+    game.board.state.nominated_chancellor = game.playerlist[answer]
+    pres_name = format_name(game.board.state.nominated_president.name)
+    chan_name = format_name(game.board.state.nominated_chancellor.name)
+    log.info("President %s (%d) nominated %s (%d)" % (
+        game.board.state.nominated_president.name, game.board.state.nominated_president.uid,
+        game.board.state.nominated_chancellor.name, game.board.state.nominated_chancellor.uid))
+    bot.edit_message_text(
+        '\u200Fشما %s را به‌عنوان صدراعظم نامزد کردید!' %
+        chan_name,
+        callback.from_user.id,
+        callback.message.message_id
+    )
+    bot.send_message(
+        game.cid,
+        '\u200F%s برای صدراعظمی، %s را معرفی کرد. لطفاً رأی دهید!' %
+        (pres_name, chan_name)
+    )
+    vote(bot, game)
 
 
 def vote(bot, game):
@@ -190,8 +161,8 @@ def vote(bot, game):
     btns = [[InlineKeyboardButton(VOTE_LABELS["Ja"], callback_data=strcid + "_Ja"),
              InlineKeyboardButton(VOTE_LABELS["Nein"], callback_data=strcid + "_Nein")]]
     voteMarkup = InlineKeyboardMarkup(btns)
-    pres_name = _format_name(game.board.state.nominated_president.name)
-    chan_name = _format_name(game.board.state.nominated_chancellor.name)
+    pres_name = format_name(game.board.state.nominated_president.name)
+    chan_name = format_name(game.board.state.nominated_chancellor.name)
     for uid in game.playerlist:
         if not game.playerlist[uid].is_dead:
             if game.playerlist[uid] is not game.board.state.nominated_president:
@@ -207,31 +178,21 @@ def vote(bot, game):
             )
 
 
-def handle_voting(bot, update):
-    callback = update.callback_query
-    log.info('handle_voting called: %s' % callback.data)
-    regex = re.search("(-[0-9]*)_(.*)", callback.data)
-    cid = int(regex.group(1))
-    answer = regex.group(2)
-    try:
-        game = GamesController.games[cid]
-        uid = callback.from_user.id
-        answer_text = _vote_label(answer)
-        pres_name = _format_name(game.board.state.nominated_president.name)
-        chan_name = _format_name(game.board.state.nominated_chancellor.name)
-        bot.edit_message_text(
-            '\u200Fاز رأی شما متشکرم: %s برای رئیس‌جمهور %s و صدراعظم %s' %
-            (answer_text, pres_name, chan_name),
-            uid,
-            callback.message.message_id
-        )
-        log.info("Player %s (%d) voted %s" % (callback.from_user.first_name, uid, answer))
-        if uid not in game.board.state.last_votes:
-            game.board.state.last_votes[uid] = answer
-        if len(game.board.state.last_votes) == len(game.player_sequence):
-            count_votes(bot, game)
-    except:
-        log.error("handle_voting: Game or board should not be None!")
+def handle_voting(bot, game, callback, answer):
+    uid = callback.from_user.id
+    answer_text = _vote_label(answer)
+    pres_name = format_name(game.board.state.nominated_president.name)
+    chan_name = format_name(game.board.state.nominated_chancellor.name)
+    bot.edit_message_text(
+        '\u200Fرأی شما «%s» برای ریاست‌جمهوری %s و صدراعظمی %s ثبت شد.' %
+        (answer_text, pres_name, chan_name),
+        uid,
+        callback.message.message_id
+    )
+    if uid not in game.board.state.last_votes:
+        game.board.state.last_votes[uid] = answer
+    if len(game.board.state.last_votes) == len(game.player_sequence):
+        count_votes(bot, game)
 
 
 def count_votes(bot, game):
@@ -245,8 +206,8 @@ def count_votes(bot, game):
             voting_text += _format_vote_line(game.playerlist[player.uid].name, "Ja")
         elif game.board.state.last_votes[player.uid] == "Nein":
             voting_text += _format_vote_line(game.playerlist[player.uid].name, "Nein")
-    pres_name = _format_name(game.board.state.nominated_president.name)
-    chan_name = _format_name(game.board.state.nominated_chancellor.name)
+    pres_name = format_name(game.board.state.nominated_president.name)
+    chan_name = format_name(game.board.state.nominated_chancellor.name)
     if list(game.board.state.last_votes.values()).count("Ja") > (
         len(game.player_sequence) / 2):  # because player_sequence doesnt include dead
         # VOTING WAS SUCCESSFUL
@@ -263,7 +224,7 @@ def count_votes(bot, game):
         voting_aftermath(bot, game, voting_success)
     else:
         log.info("Voting failed")
-        voting_text += '\u200Fمردم دو نامزد را نپسندیدند!'
+        voting_text += '\u200Fدولت پیشنهادی رأی اعتماد نگرفت!'
         game.board.state.nominated_president = None
         game.board.state.nominated_chancellor = None
         game.board.state.failed_votes += 1
@@ -313,74 +274,63 @@ def draw_policies(bot, game):
     )
 
 
-def choose_policy(bot, update):
-    log.info('choose_policy called')
-    callback = update.callback_query
-    regex = re.search("(-[0-9]*)_(.*)", callback.data)
-    cid = int(regex.group(1))
-    answer = regex.group(2)
-    try:
-        game = GamesController.games[cid]
-        strcid = str(game.cid)
-        uid = callback.from_user.id
-        if len(game.board.state.drawn_policies) == 3:
-            log.info("Player %s (%d) discarded %s" % (callback.from_user.first_name, uid, answer))
+def choose_policy(bot, game, callback, answer):
+    strcid = str(game.cid)
+    uid = callback.from_user.id
+    if len(game.board.state.drawn_policies) == 3:
+        bot.edit_message_text(
+            '\u200Fکارت «%s» را کنار گذاشتید.' % answer,
+            uid,
+            callback.message.message_id
+        )
+        # remove policy from drawn cards and add to discard pile, pass the other two policies
+        for i in range(3):
+            if game.board.state.drawn_policies[i] == answer:
+                game.board.discards.append(game.board.state.drawn_policies.pop(i))
+                break
+        pass_two_policies(bot, game)
+    elif len(game.board.state.drawn_policies) == 2:
+        if answer == "veto":
+            log.info("Player %s (%d) suggested a veto" % (callback.from_user.first_name, uid))
             bot.edit_message_text(
-                '\u200Fکارت سیاست %s کنار گذاشته خواهد شد!' % answer,
+                '\u200Fپیشنهاد وتو را برای رئیس‌جمهور %s فرستادید.' %
+                format_name(game.board.state.president.name),
                 uid,
                 callback.message.message_id
             )
-            # remove policy from drawn cards and add to discard pile, pass the other two policies
-            for i in range(3):
-                if game.board.state.drawn_policies[i] == answer:
-                    game.board.discards.append(game.board.state.drawn_policies.pop(i))
-                    break
-            pass_two_policies(bot, game)
-        elif len(game.board.state.drawn_policies) == 2:
-            if answer == "veto":
-                log.info("Player %s (%d) suggested a veto" % (callback.from_user.first_name, uid))
-                bot.edit_message_text(
-                    '\u200Fشما پیشنهاد \u200EVeto\u200E به رئیس‌جمهور %s دادید' %
-                    game.board.state.president.name,
-                    uid,
-                    callback.message.message_id
-                )
-                bot.send_message(
-                    game.cid,
-                    '\u200Fصدراعظم %s پیشنهاد \u200EVeto\u200E به رئیس‌جمهور %s داد.' % (
-                        game.board.state.chancellor.name, game.board.state.president.name)
-                )
+            bot.send_message(
+                game.cid,
+                '\u200Fصدراعظم %s از رئیس‌جمهور %s خواست هر دو کارت را وتو کند.' % (
+                    format_name(game.board.state.chancellor.name), format_name(game.board.state.president.name))
+            )
 
-                btns = [[InlineKeyboardButton('\u200Fوتو! (پذیرش پیشنهاد)', callback_data=strcid + "_yesveto")],
-                        [InlineKeyboardButton('\u200Fبدون وتو! (رد پیشنهاد)', callback_data=strcid + "_noveto")]]
+            btns = [[InlineKeyboardButton('\u200Fپذیرش وتو', callback_data=strcid + "_yesveto")],
+                    [InlineKeyboardButton('\u200Fرد وتو', callback_data=strcid + "_noveto")]]
 
-                vetoMarkup = InlineKeyboardMarkup(btns)
-                bot.send_message(
-                    game.board.state.president.uid,
-                    '\u200Fصدراعظم %s پیشنهاد \u200EVeto\u200E داده است. آیا می‌خواهید \u200Eveto\u200E کنید '
-                    '(این کارت‌ها را کنار بگذارید)؟' % game.board.state.chancellor.name,
-                    reply_markup=vetoMarkup
-                )
-            else:
-                log.info("Player %s (%d) chose a %s policy" % (callback.from_user.first_name, uid, answer))
-                bot.edit_message_text(
-                    '\u200Fکارت سیاست %s اجرا خواهد شد!' % answer,
-                    uid,
-                    callback.message.message_id
-                )
-                # remove policy from drawn cards and enact, discard the other card
-                for i in range(2):
-                    if game.board.state.drawn_policies[i] == answer:
-                        game.board.state.drawn_policies.pop(i)
-                        break
-                game.board.discards.append(game.board.state.drawn_policies.pop(0))
-                assert len(game.board.state.drawn_policies) == 0
-                enact_policy(bot, game, answer, False)
+            vetoMarkup = InlineKeyboardMarkup(btns)
+            bot.send_message(
+                game.board.state.president.uid,
+                '\u200Fصدراعظم %s پیشنهاد وتو داده است. آیا موافقید '
+                'هر دو کارت کنار گذاشته شوند؟' % format_name(game.board.state.chancellor.name),
+                reply_markup=vetoMarkup
+            )
         else:
-            log.error("choose_policy: drawn_policies should be 3 or 2, but was " + str(
-                len(game.board.state.drawn_policies)))
-    except:
-        log.error("choose_policy: Game or board should not be None!")
+            bot.edit_message_text(
+                '\u200Fکارت «%s» را برای تصویب انتخاب کردید.' % answer,
+                uid,
+                callback.message.message_id
+            )
+            # remove policy from drawn cards and enact, discard the other card
+            for i in range(2):
+                if game.board.state.drawn_policies[i] == answer:
+                    game.board.state.drawn_policies.pop(i)
+                    break
+            game.board.discards.append(game.board.state.drawn_policies.pop(0))
+            assert len(game.board.state.drawn_policies) == 0
+            enact_policy(bot, game, answer, False)
+    else:
+        log.error("choose_policy: drawn_policies should be 3 or 2, but was " + str(
+            len(game.board.state.drawn_policies)))
 
 
 def pass_two_policies(bot, game):
@@ -395,13 +345,13 @@ def pass_two_policies(bot, game):
         bot.send_message(
             game.cid,
             '\u200Fرئیس‌جمهور %s دو کارت سیاست به صدراعظم %s داد.' % (
-                game.board.state.president.name, game.board.state.chancellor.name
+                format_name(game.board.state.president.name), format_name(game.board.state.chancellor.name)
             )
         )
         bot.send_message(
             game.board.state.chancellor.uid,
-            '\u200Fرئیس‌جمهور %s دو کارت سیاست به شما داد. کدام را می‌خواهید اجرا کنید؟ همچنین می‌توانید از قدرت وتو استفاده کنید.' %
-            game.board.state.president.name,
+            '\u200Fرئیس‌جمهور %s دو کارت سیاست به شما داد. کدام سیاست را تصویب می‌کنید؟ همچنین می‌توانید از قدرت وتو استفاده کنید.' %
+            format_name(game.board.state.president.name),
             reply_markup=choosePolicyMarkup
         )
 
@@ -409,8 +359,8 @@ def pass_two_policies(bot, game):
         choosePolicyMarkup = InlineKeyboardMarkup(btns)
         bot.send_message(
             game.board.state.chancellor.uid,
-            '\u200Fرئیس‌جمهور %s پیشنهاد وتوی شما را رد کرد. اکنون باید انتخاب کنید؛ کدام را می‌خواهید اجرا کنید؟' %
-            game.board.state.president.name,
+            '\u200Fرئیس‌جمهور %s پیشنهاد وتوی شما را رد کرد. اکنون باید انتخاب کنید؛ کدام سیاست را تصویب می‌کنید؟' %
+            format_name(game.board.state.president.name),
             reply_markup=choosePolicyMarkup
         )
 
@@ -418,8 +368,8 @@ def pass_two_policies(bot, game):
         choosePolicyMarkup = InlineKeyboardMarkup(btns)
         bot.send_message(
             game.board.state.chancellor.uid,
-            '\u200Fرئیس‌جمهور %s دو کارت سیاست به شما داد. کدام را می‌خواهید اجرا کنید؟' %
-            game.board.state.president.name,
+            '\u200Fرئیس‌جمهور %s دو کارت سیاست به شما داد. کدام سیاست را تصویب می‌کنید؟' %
+            format_name(game.board.state.president.name),
             reply_markup=choosePolicyMarkup
         )
 
@@ -430,44 +380,42 @@ def enact_policy(bot, game, policy, anarchy):
         game.board.state.liberal_track += 1
     elif policy == POLICY_FASCIST:
         game.board.state.fascist_track += 1
+    label = "لیبرالی" if policy == POLICY_LIBERAL else "فاشیستی"
     game.board.state.failed_votes = 0  # reset counter
     if not anarchy:
         bot.send_message(
             game.cid,
             '\u200Fرئیس‌جمهور %s و صدراعظم %s یک سیاست %s تصویب کردند!' %
-            (game.board.state.president.name, game.board.state.chancellor.name, policy)
+            (format_name(game.board.state.president.name), format_name(game.board.state.chancellor.name), label)
         )
     else:
         bot.send_message(
             game.cid,
-            '\u200Fسیاست بالایی تصویب شد: %s' % policy
+            '\u200Fاولین کارت دسته به‌طور خودکار تصویب شد: %s' % label
         )
-    sleep(3)
+    if game.board.state.liberal_track < 5 and game.board.state.fascist_track < 6:
+        game.pending_step = [time() + 3, "board", policy, anarchy]
+        return
     bot.send_message(game.cid, game.board.print_board())
     # end of round
-    if game.board.state.liberal_track == 5:
-        game.board.state.game_endcode = 1
-        end_game(bot, game, game.board.state.game_endcode)  # liberals win with 5 liberal policies
-    if game.board.state.fascist_track == 6:
-        game.board.state.game_endcode = -1
-        end_game(bot, game, game.board.state.game_endcode)  # fascists win with 6 fascist policies
-    sleep(3)
-    # End of legislative session, shuffle if necessary 
-    shuffle_policy_pile(bot, game)    
+    game.board.state.game_endcode = 1 if game.board.state.liberal_track == 5 else -1
+    end_game(bot, game, game.board.state.game_endcode)
+
+
+def after_policy(bot, game, policy, anarchy):
+    shuffle_policy_pile(bot, game)
     if not anarchy:
         if policy == POLICY_FASCIST:
             action = game.board.fascist_track_actions[game.board.state.fascist_track - 1]
-            if action is None and game.board.state.fascist_track == 6:
-                pass
-            elif action is None:
+            if action is None:
                 start_next_round(bot, game)
             elif action == ACTION_POLICY:
                 bot.send_message(
                     game.cid,
                     "\u200Fقدرت ریاست‌جمهوری فعال شد: بررسی سیاست‌ها " + u"\U0001F52E" +
                     "\n\u200Fرئیس‌جمهور %s اکنون از سه کارت سیاست بعدی در دسته باخبر است. "
-                    "رئیس‌جمهور می‌تواند بنا به صلاحدید نتایج بررسی خود را به اشتراک بگذارد "
-                    "(یا دربارهٔ آن دروغ بگوید!)." % game.board.state.president.name
+                    "رئیس‌جمهور می‌تواند نتیجه را به دیگران بگوید "
+                    "یا دربارهٔ آن دروغ بگوید!" % format_name(game.board.state.president.name)
                 )
                 action_policy(bot, game)
             elif action == ACTION_KILL:
@@ -475,24 +423,24 @@ def enact_policy(bot, game, policy, anarchy):
                     game.cid,
                     "\u200Fقدرت ریاست‌جمهوری فعال شد: اعدام " + u"\U0001F5E1" +
                     "\n\u200Fرئیس‌جمهور %s باید یک نفر را حذف کند. می‌توانید اکنون دربارهٔ این تصمیم "
-                    "بحث کنید ولی رأی نهایی با رئیس‌جمهور است." % game.board.state.president.name
+                    "بحث کنید ولی رأی نهایی با رئیس‌جمهور است." % format_name(game.board.state.president.name)
                 )
                 action_kill(bot, game)
             elif action == ACTION_INSPECT:
                 bot.send_message(
                     game.cid,
                     "\u200Fقدرت ریاست‌جمهوری فعال شد: بررسی وفاداری " + u"\U0001F50E" +
-                    "\n\u200Fرئیس‌جمهور %s می‌تواند عضویت حزبی یک بازیکن را مشاهده کند. "
-                    "رئیس‌جمهور می‌تواند نتایج بررسی را به‌دلخواه خود به اشتراک بگذارد "
-                    "(یا دربارهٔ آن دروغ بگوید!)." % game.board.state.president.name
+                    "\n\u200Fرئیس‌جمهور %s باید عضویت حزبی یکی از بازیکنان را بررسی کند. "
+                    "رئیس‌جمهور می‌تواند نتیجه را به دیگران بگوید "
+                    "یا دربارهٔ آن دروغ بگوید!" % format_name(game.board.state.president.name)
                 )
                 action_inspect(bot, game)
             elif action == ACTION_CHOOSE:
                 bot.send_message(
                     game.cid,
                     "\u200Fقدرت ریاست‌جمهوری فعال شد: برگزاری انتخابات ویژه " + u"\U0001F454" +
-                    "\n\u200Fرئیس‌جمهور %s می‌تواند نامزد بعدی ریاست‌جمهوری را انتخاب کند. سپس ترتیب نوبت "
-                    "به حالت عادی بازمی‌گردد." % game.board.state.president.name
+                    "\n\u200Fرئیس‌جمهور %s باید نامزد بعدی ریاست‌جمهوری را انتخاب کند. سپس ترتیب نوبت "
+                    "به حالت عادی بازمی‌گردد." % format_name(game.board.state.president.name)
                 )
 
                 action_choose(bot, game)
@@ -502,64 +450,55 @@ def enact_policy(bot, game, policy, anarchy):
         start_next_round(bot, game)
 
 
-def choose_veto(bot, update):
-    log.info('choose_veto called')
-    callback = update.callback_query
-    regex = re.search("(-[0-9]*)_(.*)", callback.data)
-    cid = int(regex.group(1))
-    answer = regex.group(2)
-    try:
-        game = GamesController.games[cid]
-        uid = callback.from_user.id
-        if answer == "yesveto":
-            log.info("Player %s (%d) accepted the veto" % (callback.from_user.first_name, uid))
-            bot.edit_message_text(
-                '\u200Fشما وتو را پذیرفتید!',
-                uid,
-                callback.message.message_id
-            )
+def choose_veto(bot, game, callback, answer):
+    uid = callback.from_user.id
+    if answer == "yesveto":
+        log.info("Player %s (%d) accepted the veto" % (callback.from_user.first_name, uid))
+        bot.edit_message_text(
+            '\u200Fشما وتو را پذیرفتید!',
+            uid,
+            callback.message.message_id
+        )
 
-            bot.send_message(
-                game.cid,
-                '\u200Fرئیس‌جمهور %s وتوی صدراعظم %s را پذیرفت. هیچ سیاستی تصویب نشد، اما این یک انتخابات ناموفق محسوب می‌شود.' %
-                (game.board.state.president.name, game.board.state.chancellor.name)
-            )
-            game.board.discards += game.board.state.drawn_policies
-            game.board.state.drawn_policies = []
-            game.board.state.failed_votes += 1
-            if game.board.state.failed_votes == 3:
-                do_anarchy(bot, game)
-            else:
-                bot.send_message(game.cid, game.board.print_board())
-                start_next_round(bot, game)
-        elif answer == "noveto":
-            log.info("Player %s (%d) declined the veto" % (callback.from_user.first_name, uid))
-            game.board.state.veto_refused = True
-            bot.edit_message_text(
-                '\u200Fشما وتو را رد کردید!',
-                uid,
-                callback.message.message_id
-            )
-            bot.send_message(
-                game.cid,
-                '\u200Fرئیس‌جمهور %s وتوی صدراعظم %s را رد کرد. اکنون صدراعظم باید یک سیاست را انتخاب کند!' % (
-                    game.board.state.president.name, game.board.state.chancellor.name
-                )
-            )
-            pass_two_policies(bot, game)
+        bot.send_message(
+            game.cid,
+            '\u200Fرئیس‌جمهور %s پیشنهاد وتوی صدراعظم %s را پذیرفت. هیچ سیاستی تصویب نشد و شمارندهٔ انتخابات یک خانه جلو رفت.' %
+            (format_name(game.board.state.president.name), format_name(game.board.state.chancellor.name))
+        )
+        game.board.discards += game.board.state.drawn_policies
+        game.board.state.drawn_policies = []
+        game.board.state.failed_votes += 1
+        shuffle_policy_pile(bot, game)
+        if game.board.state.failed_votes == 3:
+            do_anarchy(bot, game)
         else:
-            log.error("choose_veto: Callback data can either be \"veto\" or \"noveto\", but not %s" % answer)
-    except:
-        log.error("choose_veto: Game or board should not be None!")
+            bot.send_message(game.cid, game.board.print_board())
+            start_next_round(bot, game)
+    elif answer == "noveto":
+        log.info("Player %s (%d) declined the veto" % (callback.from_user.first_name, uid))
+        game.board.state.veto_refused = True
+        bot.edit_message_text(
+            '\u200Fشما وتو را رد کردید!',
+            uid,
+            callback.message.message_id
+        )
+        bot.send_message(
+            game.cid,
+            '\u200Fرئیس‌جمهور %s پیشنهاد وتوی صدراعظم %s را رد کرد. اکنون صدراعظم باید یک سیاست را انتخاب کند!' % (
+                format_name(game.board.state.president.name), format_name(game.board.state.chancellor.name)
+            )
+        )
+        pass_two_policies(bot, game)
+    else:
+        log.error("choose_veto: Callback data can either be \"veto\" or \"noveto\", but not %s" % answer)
 
 
 def do_anarchy(bot, game):
     log.info('do_anarchy called')
     bot.send_message(game.cid, game.board.print_board())
-    bot.send_message(game.cid, '\u200Fهرج‌ومرج!!')
+    bot.send_message(game.cid, '\u200Fهرج‌ومرج! شمارندهٔ انتخابات به خانهٔ سوم رسید.')
     game.board.state.president = None
     game.board.state.chancellor = None
-    shuffle_policy_pile(bot, game)
     top_policy = game.board.policies.pop(0)
     game.board.state.last_votes = {}
     enact_policy(bot, game, top_policy, True)
@@ -574,7 +513,7 @@ def action_policy(bot, game):
         topPolicies += game.board.policies[i] + "\n"
     bot.send_message(
         game.board.state.president.uid,
-        '\u200Fسه کارت سیاست بالایی (از بالا به پایین):\n%s\nمی‌توانید دربارهٔ این موضوع دروغ بگویید.' %
+        '\u200Fسه کارت اول دستهٔ سیاست‌ها (از بالا به پایین):\n%s\nمی‌توانید دربارهٔ این موضوع دروغ بگویید.' %
         topPolicies
     )
     start_next_round(bot, game)
@@ -598,43 +537,34 @@ def action_kill(bot, game):
     )
 
 
-def choose_kill(bot, update):
-    log.info('choose_kill called')
-    callback = update.callback_query
-    regex = re.search("(-[0-9]*)_kill_(.*)", callback.data)
-    cid = int(regex.group(1))
-    answer = int(regex.group(2))
-    try:
-        game = GamesController.games[cid]
-        chosen = game.playerlist[answer]
-        chosen.is_dead = True
-        if game.player_sequence.index(chosen) <= game.board.state.player_counter:
-            game.board.state.player_counter -= 1
-        game.player_sequence.remove(chosen)
-        game.board.state.dead += 1
-        log.info("Player %s (%d) killed %s (%d)" % (
-            callback.from_user.first_name, callback.from_user.id, chosen.name, chosen.uid))
-        bot.edit_message_text(
-            '\u200Fشما \u200E%s\u200E را کشتید!' % chosen.name,
-            callback.from_user.id,
-            callback.message.message_id
+def choose_kill(bot, game, callback, answer):
+    chosen = game.playerlist[answer]
+    chosen.is_dead = True
+    if game.player_sequence.index(chosen) <= game.board.state.player_counter:
+        game.board.state.player_counter -= 1
+    game.player_sequence.remove(chosen)
+    game.board.state.dead += 1
+    log.info("Player %s (%d) killed %s (%d)" % (
+        callback.from_user.first_name, callback.from_user.id, format_name(chosen.name), chosen.uid))
+    bot.edit_message_text(
+        '\u200Fشما \u200E%s\u200E را کشتید!' % chosen.name,
+        callback.from_user.id,
+        callback.message.message_id
+    )
+    if chosen.role == ROLE_HITLER:
+        bot.send_message(
+            game.cid,
+            '\u200Fرئیس‌جمهور ' + format_name(game.board.state.president.name) + '، ' + format_name(chosen.name) + ' را کشت.'
         )
-        if chosen.role == ROLE_HITLER:
-            bot.send_message(
-                game.cid,
-                '\u200Fرئیس‌جمهور ' + game.board.state.president.name + '، ' + chosen.name + ' را کشت.'
-            )
-            end_game(bot, game, 2)
-        else:
-            bot.send_message(
-                game.cid,
-                '\u200Fرئیس‌جمهور %s، %s را کشت؛ او هیتلر نبود. %s، تو اکنون مرده‌ای و دیگر اجازهٔ صحبت نداری!' %
-                (game.board.state.president.name, chosen.name, chosen.name)
-            )
-            bot.send_message(game.cid, game.board.print_board())
-            start_next_round(bot, game)
-    except:
-        log.error("choose_kill: Game or board should not be None!")
+        end_game(bot, game, 2)
+    else:
+        bot.send_message(
+            game.cid,
+            '\u200Fرئیس‌جمهور %s، %s را کشت؛ او هیتلر نبود. %s، شما از بازی حذف شدید و دیگر نمی‌توانید صحبت کنید یا رأی بدهید.' %
+            (format_name(game.board.state.president.name), format_name(chosen.name), format_name(chosen.name))
+        )
+        bot.send_message(game.cid, game.board.print_board())
+        start_next_round(bot, game)
 
 
 def action_choose(bot, game):
@@ -656,32 +586,23 @@ def action_choose(bot, game):
     )
 
 
-def choose_choose(bot, update):
-    log.info('choose_choose called')
-    callback = update.callback_query
-    regex = re.search("(-[0-9]*)_choo_(.*)", callback.data)
-    cid = int(regex.group(1))
-    answer = int(regex.group(2))
-    try:
-        game = GamesController.games[cid]
-        chosen = game.playerlist[answer]
-        game.board.state.chosen_president = chosen
-        log.info(
-            "Player %s (%d) chose %s (%d) as next president" % (
-                callback.from_user.first_name, callback.from_user.id, chosen.name, chosen.uid))
-        bot.edit_message_text(
-            '\u200Fشما %s را به‌عنوان رئیس‌جمهور بعدی انتخاب کردید!' % chosen.name,
-            callback.from_user.id,
-            callback.message.message_id
-        )
-        bot.send_message(
-            game.cid,
-            '\u200Fرئیس‌جمهور %s، %s را به‌عنوان رئیس‌جمهور بعدی انتخاب کرد.' %
-            (game.board.state.president.name, chosen.name)
-        )
-        start_next_round(bot, game)
-    except:
-        log.error("choose_choose: Game or board should not be None!")
+def choose_choose(bot, game, callback, answer):
+    chosen = game.playerlist[answer]
+    game.board.state.chosen_president = chosen
+    log.info(
+        "Player %s (%d) chose %s (%d) as next president" % (
+            callback.from_user.first_name, callback.from_user.id, format_name(chosen.name), chosen.uid))
+    bot.edit_message_text(
+        '\u200Fشما %s را به‌عنوان نامزد بعدی ریاست‌جمهوری انتخاب کردید!' % format_name(chosen.name),
+        callback.from_user.id,
+        callback.message.message_id
+    )
+    bot.send_message(
+        game.cid,
+        '\u200Fرئیس‌جمهور %s، %s را به‌عنوان نامزد بعدی ریاست‌جمهوری انتخاب کرد.' %
+        (format_name(game.board.state.president.name), format_name(chosen.name))
+    )
+    start_next_round(bot, game)
 
 
 def action_inspect(bot, game):
@@ -709,64 +630,63 @@ def action_inspect(bot, game):
     bot.send_message(game.board.state.president.uid, game.board.print_board())
     bot.send_message(
         game.board.state.president.uid,
-        '\u200Fشما می‌توانید عضویت حزبی یک بازیکن را ببینید. عضویت چه کسی را می‌خواهید بدانید؟ عاقلانه انتخاب کنید!',
+        '\u200Fباید عضویت حزبی یکی از بازیکنان را بررسی کنید. چه کسی را انتخاب می‌کنید؟',
         reply_markup=inspectMarkup
     )
 
 
-def choose_inspect(bot, update):
-    log.info('choose_inspect called')
-    callback = update.callback_query
-    regex = re.search("(-[0-9]*)_insp_(.*)", callback.data)
-    cid = int(regex.group(1))
-    answer = int(regex.group(2))
-    try:
-        game = GamesController.games[cid]
-        chosen = game.playerlist[answer]
-        if answer in game.board.state.inspected_uids:
-            bot.send_message(
-                callback.from_user.id,
-                '\u200Fاین بازیکن قبلاً بازرسی شده است. لطفاً بازیکن دیگری را انتخاب کنید.'
-            )
-            action_inspect(bot, game)
-            return
-        game.board.state.inspected_uids.add(answer)
-        log.info(
-            "Player %s (%d) inspects %s (%d)'s party membership (%s)" % (
-                callback.from_user.first_name, callback.from_user.id, chosen.name, chosen.uid,
-                chosen.party))
-        bot.edit_message_text(
-            '\u200Fعضویت حزبی %s، %s است' % (chosen.name, chosen.party),
-            callback.from_user.id,
-            callback.message.message_id
-        )
+def choose_inspect(bot, game, callback, answer):
+    chosen = game.playerlist[answer]
+    if answer in game.board.state.inspected_uids:
         bot.send_message(
-            game.cid,
-            '\u200Fرئیس‌جمهور %s، %s را بازرسی کرد.' %
-            (game.board.state.president.name, chosen.name)
+            callback.from_user.id,
+            '\u200Fاین بازیکن قبلاً بازرسی شده است. لطفاً بازیکن دیگری را انتخاب کنید.'
         )
-        start_next_round(bot, game)
-    except:
-        log.error("choose_inspect: Game or board should not be None!")
+        action_inspect(bot, game)
+        return
+    game.board.state.inspected_uids.add(answer)
+    log.info("Party inspection completed in group %s", game.cid)
+    bot.edit_message_text(
+        '\u200F%s عضو حزب %s است.' % (format_name(chosen.name), chosen.party),
+        callback.from_user.id,
+        callback.message.message_id
+    )
+    bot.send_message(
+        game.cid,
+        '\u200Fرئیس‌جمهور %s، %s را بازرسی کرد.' %
+        (format_name(game.board.state.president.name), format_name(chosen.name))
+    )
+    start_next_round(bot, game)
 
 
 def start_next_round(bot, game):
-    log.info('start_next_round called')
-    # start next round if there is no winner (or /cancel)
-    if game.board.state.game_endcode == 0:
-        # start new round
-        sleep(5)
-        # if there is no special elected president in between
-        if game.board.state.chosen_president is None:
-            increment_player_counter(game)
-        start_round(bot, game)
+    game.pending_step = [time() + 5, "round"]
 
 
-##
-#
-# End of round
-#
-##
+class Tick:
+    """Only the dispatcher thread mutates games, including delayed steps."""
+
+
+def run_pending(bot, tick):
+    for game in list(GamesController.games.values()):
+        if any(item.get("retry_at", float("inf")) <= time() for item in game.outbox):
+            flush(bot, game)
+        if not game.pending_step or game.pending_step[0] > time():
+            continue
+        _, step, *args = game.pending_step
+        game.pending_step = None
+        messages = GameMessages(game)
+        if step == "round":
+            if game.board.state.chosen_president is None:
+                increment_player_counter(game)
+            start_round(messages, game)
+        elif step == "board":
+            messages.send_message(game.cid, game.board.print_board())
+            game.pending_step = [time() + 3, "action", *args]
+        elif step == "action":
+            after_policy(messages, game, *args)
+        flush(bot, game)
+
 
 def end_game(bot, game, game_endcode):
     log.info('end_game called')
@@ -818,14 +738,17 @@ def end_game(bot, game, game_endcode):
             # bot.send_message(ADMIN, "Game of Secret Blue ended in group %d" % game.cid)
 
     save_stats(stats)
-    del GamesController.games[game.cid]
+    game.dateinitvote = None
+    game.finished = True
+    game.prompts.clear()
+    game.pending_step = None
 
 
 def inform_players(bot, game, cid, player_number):
     log.info('inform_players called')
     bot.send_message(
         cid,
-        '\u200Fبازی را با %d بازیکن شروع کنیم!\n%s\nبه چت خصوصی‌تان بروید و نقش مخفی خود را ببینید!' %
+        '\u200Fبازی با %d بازیکن آغاز شد!\n%s\n\u200Fنقش مخفی خود را در گفت‌وگوی خصوصی با بات ببینید!' %
         (player_number, print_player_info(player_number))
     )
     available_roles = list(playerSets[player_number]["roles"])  # copy not reference because we need it again later
@@ -843,17 +766,17 @@ def inform_players(bot, game, cid, player_number):
 
 def print_player_info(player_number):
     if player_number == 5:
-        return '\u200F۳ لیبرال، ۱ فاشیست و هیتلر وجود دارد. هیتلر می‌داند فاشیست چه کسی است.'
+        return '\u200F۳ لیبرال، ۱ فاشیست و هیتلر در بازی حضور دارند. هیتلر می‌داند فاشیست چه کسی است.'
     elif player_number == 6:
-        return '\u200F۴ لیبرال، ۱ فاشیست و هیتلر وجود دارد. هیتلر می‌داند فاشیست چه کسی است.'
+        return '\u200F۴ لیبرال، ۱ فاشیست و هیتلر در بازی حضور دارند. هیتلر می‌داند فاشیست چه کسی است.'
     elif player_number == 7:
-        return '\u200F۴ لیبرال، ۲ فاشیست و هیتلر وجود دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
+        return '\u200F۴ لیبرال، ۲ فاشیست و هیتلر در بازی حضور دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
     elif player_number == 8:
-        return '\u200F۵ لیبرال، ۲ فاشیست و هیتلر وجود دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
+        return '\u200F۵ لیبرال، ۲ فاشیست و هیتلر در بازی حضور دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
     elif player_number == 9:
-        return '\u200F۵ لیبرال، ۳ فاشیست و هیتلر وجود دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
+        return '\u200F۵ لیبرال، ۳ فاشیست و هیتلر در بازی حضور دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
     elif player_number == 10:
-        return '\u200F۶ لیبرال، ۳ فاشیست و هیتلر وجود دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
+        return '\u200F۶ لیبرال، ۳ فاشیست و هیتلر در بازی حضور دارند. هیتلر نمی‌داند فاشیست‌ها چه کسانی هستند.'
 
 
 def inform_fascists(bot, game, player_number):
@@ -867,15 +790,15 @@ def inform_fascists(bot, game, player_number):
                 fstring = ""
                 for f in fascists:
                     if f.uid != uid:
-                        fstring += f.name + ", "
+                        fstring += format_name(f.name) + "، "
                 fstring = fstring[:-2]
-                bot.send_message(uid, '\u200Fهم‌حزبی‌های فاشیست شما: %s' % fstring)
+                bot.send_message(uid, '\u200Fدیگر فاشیست‌ها: %s' % fstring)
             blue = game.get_blue()
-            bot.send_message(uid, '\u200Fهیتلر این است: %s' % blue.name)
+            bot.send_message(uid, '\u200Fنقش هیتلر را %s دارد.' % format_name(blue.name))
         elif role == ROLE_HITLER:
             if player_number <= 6:
                 fascists = game.get_fascists()
-                bot.send_message(uid, '\u200Fهم‌حزبی فاشیست شما: %s' % fascists[0].name)
+                bot.send_message(uid, '\u200Fهم‌حزبی فاشیست شما: %s' % format_name(fascists[0].name))
         elif role == ROLE_LIBERAL:
             pass
         else:
@@ -908,18 +831,50 @@ def shuffle_policy_pile(bot, game):
         game.board.discards = []
         bot.send_message(
             game.cid,
-            '\u200Fکارت‌های کافی در دستهٔ سیاست باقی نمانده بود؛ بقیه را با دستهٔ دورریز مخلوط کردم!'
+            '\u200Fکمتر از ۳ کارت باقی مانده بود. کارت‌های باقی‌مانده را با کارت‌های دورریز بُر زدم.'
         )
 
 
+def handle_choice(bot, update):
+    callback = update.callback_query
+    uid = callback.from_user.id
+    cid = (callback.data or "").partition(":")[0]
+    game = GamesController.games.get(int(cid)) if cid.startswith("-") and cid[1:].isdecimal() else None
+    choice = None
+    if game and callback.message and callback.message.chat_id == uid:
+        choice = game.prompts.get(uid, {}).get(callback.data)
+    try:
+        bot.answer_callback_query(callback.id, text=None if choice else "\u200Fاین گزینه دیگر معتبر نیست.")
+    except (TelegramError, OSError):
+        logger.warning("Could not acknowledge callback", exc_info=True)
+    if not choice:
+        return
+
+    # Resolve only the server-side choice. Never interpret a user-supplied action.
+    del game.prompts[uid]
+    game.outbox = [item for item in game.outbox if not (item["uid"] == uid and item.get("rows"))]
+    messages = GameMessages(game)
+    action = choice.split("_", 1)[1]
+    if "_" in action:
+        kind, target = action.split("_")
+        handler = {"chan": nominate_chosen_chancellor, "kill": choose_kill,
+                   "choo": choose_choose, "insp": choose_inspect}[kind]
+        handler(messages, game, callback, int(target))
+    elif action in VOTE_LABELS:
+        handle_voting(messages, game, callback, action)
+    elif action in ("yesveto", "noveto"):
+        choose_veto(messages, game, callback, action)
+    else:
+        choose_policy(messages, game, callback, action)
+    flush(bot, game)
+
+
 def error(bot, update, error):
-    logger.warning('Update "%s" caused error "%s"' % (update, error))
+    logger.error("Update processing failed", exc_info=(type(error), error, error.__traceback__))
 
 
 def main():
-    GamesController.init() #Call only once
-    #initialize_testdata()
-
+    GamesController.init(recover=True)
     updater = Updater(TOKEN)
 
     # Get the dispatcher to register handlers
@@ -941,13 +896,13 @@ def main():
     dp.add_handler(CommandHandler("votes", Commands.command_votes))
     dp.add_handler(CommandHandler("calltovote", Commands.command_calltovote))
 
-    dp.add_handler(CallbackQueryHandler(pattern="(-[0-9]*)_chan_(.*)", callback=nominate_chosen_chancellor))
-    dp.add_handler(CallbackQueryHandler(pattern="(-[0-9]*)_insp_(.*)", callback=choose_inspect))
-    dp.add_handler(CallbackQueryHandler(pattern="(-[0-9]*)_choo_(.*)", callback=choose_choose))
-    dp.add_handler(CallbackQueryHandler(pattern="(-[0-9]*)_kill_(.*)", callback=choose_kill))
-    dp.add_handler(CallbackQueryHandler(pattern="(-[0-9]*)_(yesveto|noveto)", callback=choose_veto))
-    dp.add_handler(CallbackQueryHandler(pattern=POLICY_CALLBACK_PATTERN, callback=choose_policy))
-    dp.add_handler(CallbackQueryHandler(pattern="(-[0-9]*)_(Ja|Nein)", callback=handle_voting))
+    dp.add_handler(CommandHandler("resume", Commands.command_resume))
+    dp.add_handler(CallbackQueryHandler(handle_choice))
+    dp.add_handler(TypeHandler(Tick, run_pending))
+    updater.job_queue.run_repeating(lambda bot, job: updater.update_queue.put(Tick()), 1)
+    for game in list(GamesController.games.values()):
+        if game.outbox:
+            flush(updater.bot, game, retry=True)
 
     # log all errors
     dp.add_error_handler(error)

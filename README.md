@@ -1,6 +1,6 @@
 # Telegram Bot for the card game Secret Hitler
 
-*(This repository is **a Persian‑language fork** of the original project.  It adds single‑player debug mode, RTL fixes, and Farsi defaults while keeping full compatibility with upstream.  The original English README is preserved below for convenience.)*
+*(This repository is **a Persian‑language fork** of the original project.  It includes Persian messages and right-to-left text handling.  The original English README is preserved below for convenience.)*
 
 This is a simple Telegram Bot for the political (and in my opinion highly entertaining and educational) card game [Secret Hitler](http://secrethitler.com/).
 Go check out this awesome game and support the creators!
@@ -23,13 +23,24 @@ If you have any problems or find a bug please open an issue here on GitHub!
 /startgame   Starts an existing game when all players have joined
 /cancelgame  Cancels an existing game. All data of the game will be lost
 /board       Prints the current board with fascist and liberal tracks, presidential order and election counter
+/votes       Shows who has voted after one minute, without revealing votes
+/calltovote  Reminds players who have not voted after one minute
+/resume      Retries undelivered messages for this chat (use privately for private messages)
 /ping        Checks if the bot is responsive
 /version     Shows the running git version (short SHA)
 ```
 
-## Test new features
+## Running and restoring games
 
-The bot above is not necessarily running the latest code of this GitHub repo. To test new features you can use [@sechit\_testbot](https://t.me/sechit_testbot). After some test games and a few weeks the latest code is also deployed to the main bot.
+Use Python 3.10 with the packages in requirements.txt. Set BOT_TOKEN and run
+`python MainController.py`. Use a placeholder token for offline tests with
+`python -m unittest discover -s tests`.
+
+Keep the directory containing STATS_PATH private and persistent. The bot saves
+stats.json and stats.games.json by default. Game snapshots contain secret cards,
+roles and pending messages. Run one polling instance. On Fly, check the bot_data
+volume and migrate existing stats to /data/stats.json before deploying.
+Finish games running on older versions before upgrading. Old buttons expire.
 
 ## Copyright and licence
 

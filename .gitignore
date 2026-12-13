@@ -4,3 +4,6 @@ stats.json
 __pycache__/
 *.pyc
 Rules/Secret-Hitler-Online-development/
+*.games.json
+*.games.json.tmp
+stats.json.tmp

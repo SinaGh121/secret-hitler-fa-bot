@@ -3,10 +3,12 @@ import os
 from pathlib import Path
 
 import datetime
+from html import escape
+from GameMessages import GameMessages, flush
 
 
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ParseMode
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ParseMode, TelegramError
 
 
 import MainController
@@ -14,7 +16,7 @@ import GamesController
 from Constants.Config import load_stats, save_stats
 from Boardgamebox.Board import Board
 from Boardgamebox.Game import Game
-from Boardgamebox.Player import Player
+from Boardgamebox.Player import Player, format_name
 from Constants.Config import ADMIN
 
 # Enable logging
@@ -42,8 +44,8 @@ def _get_bot_ref(bot):
         if username:
             _BOT_USERNAME_CACHE = "@" + username
             return _BOT_USERNAME_CACHE
-    except Exception:
-        pass
+    except (TelegramError, OSError):
+        logger.exception("Could not resolve bot username")
     return ""
 
 commands = [  # command description used in the "help" command
@@ -55,17 +57,20 @@ commands = [  # command description used in the "help" command
     '\u061C\u200E/join\u200E - به یک بازی موجود می‌پیوندد',
     '\u061C\u200E/startgame\u200E - پس از پیوستن همهٔ بازیکنان، بازی را آغاز می‌کند',
     '\u061C\u200E/cancelgame\u200E - بازی موجود را لغو می‌کند؛ تمام داده‌های بازی از بین می‌رود',
-    '\u061C\u200E/board\u200E - صفحهٔ فعلی را با مسیرهای سیاست فاشیست و لیبرال، ترتیب ریاست‌جمهوری و شمارندهٔ انتخابات نشان می‌دهد',
+    '\u061C\u200E/board\u200E - صفحهٔ فعلی را با سیاست‌های فاشیستی و لیبرالی، ترتیب ریاست‌جمهوری و شمارندهٔ انتخابات نشان می‌دهد',
     '\u061C\u200E/ping\u200E - وضعیت اتصال بات را بررسی می‌کند',
     '\u061C\u200E/version\u200E - نسخهٔ بات و شناسهٔ استقرار را نمایش می‌دهد',
-    '\u061C\u200E/votes\u200E - رأی هر بازیکن را نمایش می‌دهد',
-    '\u061C\u200E/calltovote\u200E - بازیکنان را برای رأی‌گیری فرا می‌خواند'
+    '\u061C\u200E/votes\u200E - پس از یک دقیقه نشان می‌دهد چه کسانی رأی داده‌اند',
+    '\u061C\u200E/resume\u200E - پیام‌هایی را که به دستتان نرسیده‌اند دوباره می‌فرستد',
+    '\u061C\u200E/calltovote\u200E - پس از یک دقیقه به کسانی که هنوز رأی نداده‌اند یادآوری می‌کند'
 ]
 
 
 symbols = [  # board status symbols
-    u'\u200F\u25FB\uFE0F خانهٔ خالی بدون قدرت ویژه',
-    u'\u200F\u2716\uFE0F خانهٔ پوشیده‌شده با کارت',
+    u'\u200F\u2B1C\uFE0F خانهٔ خالی بدون قدرت ویژه',
+    u'\u200F\U0001F7E6 سیاست لیبرالی تصویب‌شده',
+    u'\u200F\U0001F7E5 سیاست فاشیستی تصویب‌شده',
+    u'\u200F\u2716\uFE0F انتخابات ناموفق یا وتوی پذیرفته‌شده',
     u'\u200F\U0001F52E قدرت ریاست‌جمهوری: بررسی سیاست‌ها',
     u'\u200F\U0001F50E قدرت ریاست‌جمهوری: بررسی وفاداری',
     u'\u200F\U0001F5E1 قدرت ریاست‌جمهوری: اعدام',
@@ -124,19 +129,19 @@ def command_start(bot, update):
     cid = update.message.chat_id
     bot.send_message(
         cid,
-        '\u200F"«راز هیتلر» یک بازی نقش‌پنهان اجتماعی برای ۵ تا ۱۰ نفر است دربارهٔ پیدا کردن و متوقف کردن راز هیتلر. '
-        'اکثریتِ بازیکنان لیبرال هستند؛ اگر بتوانند به یکدیگر اعتماد کنند، رأی کافی برای کنترل میز و پیروزی در بازی خواهند داشت. '
-        'اما بعضی بازیکنان فاشیست‌اند؛ آن‌ها هر چه لازم باشد می‌گویند تا انتخاب شوند، برنامهٔ خود را اجرا کنند و دیگران را مقصر پیامدها جلوه دهند. '
-        'لیبرال‌ها باید با هم همکاری کنند تا حقیقت را کشف کنند پیش از آنکه فاشیست‌ها رهبر سنگدل خود را منصوب کرده و بازی را ببرند."\n'
-        '- توضیح رسمی راز هیتلر\n\n'
-        'مرا به یک گروه اضافه کنید و برای ساخت بازی \u200E/newgame\u200E را بنویسید!'
+        '\u200F«راز هیتلر» یک بازی گروهی با نقش‌های مخفی برای ۵ تا ۱۰ نفر است.\n'
+        '\u200Fلیبرال‌ها در اکثریت‌اند، اما نمی‌دانند به چه کسی اعتماد کنند. آن‌ها باید با همکاری هم '
+        '۵ سیاست لیبرالی تصویب کنند یا هیتلر را شناسایی و اعدام کنند.\n'
+        '\u200Fفاشیست‌ها با تصویب ۶ سیاست فاشیستی پیروز می‌شوند. اگر پس از تصویب دست‌کم ۳ سیاست فاشیستی، '
+        'هیتلر به‌عنوان صدراعظم انتخاب شود، فاشیست‌ها همان لحظه برنده می‌شوند!\n\n'
+        '\u200Fمرا به یک گروه اضافه کنید و برای ساخت بازی \u200E/newgame\u200E را بنویسید!'
     )
     command_help(bot, update)
 
 
 def command_rules(bot, update):
     cid = update.message.chat_id
-    btn = [[InlineKeyboardButton('\u200Fقوانین', url="http://www.secrethitler.com/assets/Secret_Hitler_Rules.pdf")]]
+    btn = [[InlineKeyboardButton('\u200Fقوانین', url="https://www.secrethitler.com/assets/Secret_Hitler_Rules.pdf")]]
     rulesMarkup = InlineKeyboardMarkup(btn)
     bot.send_message(cid, '\u200Fقوانین رسمی راز هیتلر را بخوانید:', reply_markup=rulesMarkup)
 
@@ -199,13 +204,16 @@ def command_newgame(bot, update):
             cid,
             '\u200Fابتدا باید مرا به یک گروه اضافه کنید و سپس دستور \u200E/newgame\u200E را در همان گروه وارد کنید!'
         )
+    elif game and game.finished:
+        bot.send_message(cid, "\u200Fبرای دریافت نتیجهٔ بازی قبل، دستور \u200E/resume\u200E را در گروه بفرستید.")
     elif game:
         bot.send_message(
             cid,
-            '\u200Fهم‌اکنون یک بازی در حال اجرا است؛ برای پایان دادن به آن، دستور \u200E/cancelgame\u200E را وارد کنید!'
+            '\u200Fهم‌اکنون یک بازی در جریان است؛ برای پایان دادن به آن، دستور \u200E/cancelgame\u200E را وارد کنید!'
         )
     else:
         GamesController.games[cid] = Game(cid, update.message.from_user.id)
+        GamesController.save()
         stats = load_stats()
         if cid not in stats.get("groups"):
             stats.get("groups").append(cid)
@@ -213,8 +221,8 @@ def command_newgame(bot, update):
         bot.send_message(
             cid,
             '\u200Fبازی جدید ساخته شد! هر بازیکن باید با دستور \u200E/join\u200E به بازی بپیوندد.\n'
-            'آغازگر بازی (یا مدیر) نیز می‌تواند \u200E/join\u200E کند و پس از پیوستن همه، دستور '
-            '\u200E/startgame\u200E را وارد نماید!'
+            'آغازگر بازی یا مدیر گروه هم برای شرکت در بازی باید از \u200E/join\u200E استفاده کند. پس از پیوستن همه، یکی از آن‌ها می‌تواند دستور '
+            '\u200E/startgame\u200E را وارد کند!'
         )
 
 
@@ -235,6 +243,8 @@ def command_join(bot, update):
             cid,
             '\u200Fهیچ بازی‌ای در این چت وجود ندارد. با دستور \u200E/newgame\u200E یک بازی جدید بسازید.'
         )
+    elif game.finished:
+        flush(bot, game, retry=True)
     elif game.board:
         bot.send_message(
             cid,
@@ -243,7 +253,7 @@ def command_join(bot, update):
     elif update.message.from_user.id in game.playerlist:
         bot.send_message(
             game.cid,
-            '\u200Fشما قبلاً به بازی پیوسته‌اید، %s!' % fname
+            '\u200Fشما قبلاً به بازی پیوسته‌اید، %s!' % format_name(fname)
         )
     elif len(game.playerlist) >= 10:
         bot.send_message(
@@ -256,17 +266,20 @@ def command_join(bot, update):
         try:
             bot.send_message(
                 uid,
-                '\u200Fشما به بازی در %s پیوستید. به‌زودی نقش مخفی شما را اعلام خواهم کرد.' % groupName
+                '\u200Fشما به بازی در %s پیوستید. به‌زودی نقش مخفی شما را اعلام خواهم کرد.' % format_name(groupName)
             )
             game.add_player(uid, player)
-        except Exception:
+        except (TelegramError, OSError):
+            logger.exception("Could not send join confirmation")
             bot_ref = _get_bot_ref(bot)
             bot.send_message(
                 game.cid,
                 '\u200F%s، نمی‌توانم پیام خصوصی برایتان بفرستم. لطفاً به \u200E%s\u200E بروید و '
-                'روی «\u200EStart\u200E» کلیک کنید.\nسپس باید دوباره دستور \u200E/join\u200E را ارسال کنید.' % (fname, bot_ref)
+                'روی «\u200EStart\u200E» کلیک کنید.\nسپس باید دوباره دستور \u200E/join\u200E را ارسال کنید.' % (format_name(fname), bot_ref)
             )
         else:
+            GamesController.save()
+            fname = format_name(player.name)
             log.info("%s (%d) joined a game in %d" % (fname, uid, game.cid))
             if len(game.playerlist) > 4:
                 bot.send_message(
@@ -274,16 +287,10 @@ def command_join(bot, update):
                     '\u200F%s به بازی پیوست. اگر این آخرین بازیکن است و می‌خواهید بازی را با %d بازیکن آغاز کنید، '
                     'دستور \u200E/startgame\u200E را وارد کنید!' % (fname, len(game.playerlist))
                 )
-            elif len(game.playerlist) == 1:
-                bot.send_message(
-                    game.cid,
-                    '\u200F%s به بازی پیوست. هم‌اکنون %d بازیکن در بازی است و شما به ۵ تا ۱۰ بازیکن نیاز دارید.'
-                    % (fname, len(game.playerlist))
-                )
             else:
                 bot.send_message(
                     game.cid,
-                    '\u200F%s به بازی پیوست. هم‌اکنون %d بازیکن در بازی هستند و شما به ۵ تا ۱۰ بازیکن نیاز دارید.'
+                    '\u200F%s به بازی پیوست. تعداد بازیکنان فعلی: %d نفر. برای شروع بازی به ۵ تا ۱۰ بازیکن نیاز دارید.'
                     % (fname, len(game.playerlist))
                 )
 
@@ -297,6 +304,8 @@ def command_startgame(bot, update):
             cid,
             '\u200Fهیچ بازی‌ای در این چت وجود ندارد. با دستور \u200E/newgame\u200E یک بازی جدید بسازید'
         )
+    elif game.finished:
+        flush(bot, game, retry=True)
     elif game.board:
         bot.send_message(
             cid,
@@ -314,15 +323,17 @@ def command_startgame(bot, update):
         )
     else:
         player_number = len(game.playerlist)
-        MainController.inform_players(bot, game, game.cid, player_number)
-        MainController.inform_fascists(bot, game, player_number)
+        messages = GameMessages(game)
+        MainController.inform_players(messages, game, game.cid, player_number)
+        MainController.inform_fascists(messages, game, player_number)
         game.board = Board(player_number, game)
         log.info(game.board)
         log.info("len(games) Command_startgame: " + str(len(GamesController.games)))
         game.shuffle_player_sequence()
         game.board.state.player_counter = 0
-        bot.send_message(game.cid, game.board.print_board())
-        MainController.start_round(bot, game)
+        messages.send_message(game.cid, game.board.print_board())
+        MainController.start_round(messages, game)
+        flush(bot, game)
 
 
 def command_cancelgame(bot, update):
@@ -330,9 +341,13 @@ def command_cancelgame(bot, update):
     cid = update.message.chat_id
     if cid in GamesController.games.keys():
         game = GamesController.games[cid]
-        status = bot.getChatMember(cid, update.message.from_user.id).status
-        if update.message.from_user.id == game.initiator or status in ("administrator", "creator"):
-            MainController.end_game(bot, game, 99)
+        uid = update.message.from_user.id
+        if game.finished:
+            flush(bot, game, retry=True)
+        elif uid == game.initiator or bot.getChatMember(cid, uid).status in ("administrator", "creator"):
+            game.outbox.clear()
+            MainController.end_game(GameMessages(game), game, 99)
+            flush(bot, game)
         else:
             bot.send_message(
                 cid,
@@ -345,69 +360,54 @@ def command_cancelgame(bot, update):
         )
 
 
+def command_resume(bot, update):
+    cid = update.message.chat_id
+    private = update.message.chat.type == "private"
+    games = [game for game in GamesController.games.values()
+             if (private or game.cid == cid) and any(item["uid"] == cid for item in game.outbox)]
+    if not games:
+        bot.send_message(cid, "\u200Fپیام ارسال‌نشده‌ای برای شما وجود ندارد.")
+        return
+    for game in games:
+        flush(bot, game, retry=True, recipient=cid)
+        if any(item["uid"] == cid for item in game.outbox):
+            logger.warning("Messages still pending for chat %s", cid)
+
+
+def _active_vote(bot, cid):
+    game = GamesController.games.get(cid)
+    if not game:
+        bot.send_message(cid, "\u200Fبازی‌ای در این گروه وجود ندارد. با دستور \u200E/newgame\u200E یک بازی بسازید.")
+    elif not game.dateinitvote:
+        bot.send_message(cid, "\u200Fدر حال حاضر رأی‌گیری در جریان نیست.")
+    elif datetime.datetime.now() - game.dateinitvote < datetime.timedelta(minutes=1):
+        bot.send_message(cid, "\u200Fلطفاً یک دقیقه پس از شروع رأی‌گیری دوباره تلاش کنید.")
+    else:
+        return game
+
+
 def command_votes(bot, update):
-    try:
-        # Send message of executing command
-        cid = update.message.chat_id
-        # Check if there is a current game
-        if cid in GamesController.games.keys():
-            game = GamesController.games.get(cid, None)
-            if not game.dateinitvote:
-                bot.send_message(cid, '\u200Fرأی‌گیری هنوز شروع نشده است.')
-            else:
-                start = game.dateinitvote
-                stop = datetime.datetime.now()
-                elapsed = stop - start
-                if elapsed > datetime.timedelta(minutes=1):
-                    history_text = (
-                        '\u200Fتاریخچهٔ رأی‌گیری برای رئیس‌جمهور %s و صدراعظم %s:\n\n'
-                        % (game.board.state.nominated_president.name, game.board.state.nominated_chancellor.name)
-                    )
-                    for player in game.player_sequence:
-                        if player.uid in game.board.state.last_votes:
-                            history_text += '%s رأی خود را ثبت کرد.\n' % game.playerlist[player.uid].name
-                        else:
-                            history_text += '%s رأی خود را ثبت نکرد.\n' % game.playerlist[player.uid].name
-                    bot.send_message(cid, history_text)
-                else:
-                    bot.send_message(cid, '\u200Fبرای مشاهدهٔ رأی‌ها باید پنج دقیقه بگذرد')
-        else:
-            bot.send_message(
-                cid,
-                '\u200Fهیچ بازی‌ای در این چت وجود ندارد. با دستور \u200E/newgame\u200E یک بازی جدید بسازید'
-            )
-    except Exception as e:
-        bot.send_message(cid, str(e))
+    game = _active_vote(bot, update.message.chat_id)
+    if not game:
+        return
+    state = game.board.state
+    lines = ["\u200Fوضعیت رأی‌گیری برای ریاست‌جمهوری %s و صدراعظمی %s:\n" % (
+        format_name(state.nominated_president.name),
+        format_name(state.nominated_chancellor.name))]
+    for player in game.player_sequence:
+        status = "رأی داده است." if player.uid in state.last_votes else "هنوز رأی نداده است."
+        lines.append("\u200F%s %s" % (format_name(player.name), status))
+    bot.send_message(game.cid, "\n".join(lines))
 
 
 def command_calltovote(bot, update):
-    try:
-        # Send message of executing command
-        cid = update.message.chat_id
-        # Check if there is a current game
-        if cid in GamesController.games.keys():
-            game = GamesController.games.get(cid, None)
-            if not game.dateinitvote:
-                bot.send_message(cid, '\u200Fرأی‌گیری هنوز شروع نشده است.')
-            else:
-                start = game.dateinitvote
-                stop = datetime.datetime.now()
-                elapsed = stop - start
-                if elapsed > datetime.timedelta(minutes=1):
-                    history_text = ''
-                    for player in game.player_sequence:
-                        # If the player is not in last_votes send him reminder
-                        if player.uid not in game.board.state.last_votes:
-                            history_text += '\u200Fزمان رأی‌دادن است [%s](tg://user?id=%d).\n' % (
-                                game.playerlist[player.uid].name, player.uid
-                            )
-                    bot.send_message(cid, text=history_text, parse_mode=ParseMode.MARKDOWN)
-                else:
-                    bot.send_message(cid, '\u200Fبرای مشاهدهٔ یادآوری رأی‌گیری باید پنج دقیقه بگذرد')
-        else:
-            bot.send_message(
-                cid,
-                '\u200Fهیچ بازی‌ای در این چت وجود ندارد. با دستور \u200E/newgame\u200E یک بازی جدید بسازید'
-            )
-    except Exception as e:
-        bot.send_message(cid, str(e))
+    game = _active_vote(bot, update.message.chat_id)
+    if not game:
+        return
+    lines = [
+        '\u200F<a href="tg://user?id=%d">%s</a>، لطفاً رأی خود را ثبت کنید.' %
+        (p.uid, escape(format_name(p.name)))
+        for p in game.player_sequence if p.uid not in game.board.state.last_votes
+    ]
+    if lines:
+        bot.send_message(game.cid, text="\n".join(lines), parse_mode=ParseMode.HTML)

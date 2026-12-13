@@ -1,7 +1,8 @@
 # Secret Hitler Rules (Detailed Reference)
 
-This is a detailed, implementation-ready reference based on the official rulebook in
-`Rules/Secret_Hitler_Rules.pdf`. It is intended for precise game behavior.
+Sources: [official rulebook](https://www.secrethitler.com/assets/Secret_Hitler_Rules.pdf)
+and [printable game components](https://www.secrethitler.com/assets/Secret_Hitler_Print_and_Play.pdf).
+The official rulebook takes precedence over this summary.
 
 ## Components and counts
 - Policy tiles: 17 total (6 Liberal, 11 Fascist).
@@ -106,7 +107,7 @@ Each round has:
   - Ignore any power granted by that policy.
   - Reset the Election Tracker to zero.
   - Existing term limits are forgotten; all players are eligible for Chancellor.
-  - If fewer than three tiles remain, shuffle Discard with remaining draw pile first.
+  - After revealing the tile, reshuffle if fewer than three tiles remain.
 - Any time a policy is enacted face-up (normal or chaos), reset the Election Tracker.
 
 ## Executive Action (Presidential powers)

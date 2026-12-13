@@ -1,3 +1,4 @@
+from Boardgamebox.Player import format_name
 from Constants.Cards import (
     ACTION_CHOOSE,
     ACTION_INSPECT,
@@ -62,11 +63,11 @@ class Board(object):
         board = board[:-3]
         board += u"\U0001F501"
         board += "\n\n\u200Fهنوز " + str(len(self.policies)) + " کارت سیاست در دسته باقی مانده است."
-        if self.state.fascist_track >= 3:
-           board += "\n\n" + u"\u203C\uFE0F" + " \u200Fمراقب باشید: اگر هیتلر به عنوان صدراعظم انتخاب شود، فاشیست‌ها بازی را می‌برند! " + u"\u203C\uFE0F"
+        if 3 <= self.state.fascist_track < 6 and self.state.liberal_track < 5:
+           board += "\n\n" + u"\u203C\uFE0F" + " \u200Fمراقب باشید: اگر هیتلر به‌عنوان صدراعظم انتخاب شود، فاشیست‌ها بازی را می‌برند! " + u"\u203C\uFE0F"
         if len(self.state.not_blues) > 0:
-            board += "\n\n\u200Fما می‌دانیم که بازیکنان زیر هیتلر نیستند زیرا پس از سه سیاست فاشیستی به عنوان صدراعظم انتخاب شده‌اند:\n"
+            board += "\n\n\u200Fبازیکنان زیر هیتلر نیستند، چون پس از تصویب دست‌کم ۳ سیاست فاشیستی به‌عنوان صدراعظم انتخاب شده‌اند:\n"
             for nh in self.state.not_blues:
-                board += nh.name + ", "
+                board += format_name(nh.name) + "، "
             board = board[:-2]
         return board
