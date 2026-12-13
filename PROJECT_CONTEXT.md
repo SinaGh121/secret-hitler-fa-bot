@@ -48,6 +48,8 @@ Living overview of the project for continuity across chats.
 
 ## Deployment
 
+- The deployment workflow serializes runs and provisions one 1 GB bot_data volume in iad only when the app has zero volumes. Existing volumes are never replaced by this step.
+
 - Fly mounts bot_data at /data for stats.json and stats.games.json. Verify volume availability and copy any existing stats before switching paths. Do not run multiple replicas against separate snapshots.
 - `Dockerfile` uses `python:3.10-slim`, installs build tools for `cryptography`, and runs `MainController.py`.
 - `Dockerfile` accepts `GIT_SHA` as a build arg and sets it as a runtime env var for `/version`.
